@@ -10,6 +10,7 @@ import {
   getOrCreateTeacherProfile,
   saveTeacherProfile,
   saveTeacherPlan,
+  saveTeacherOnboardingStatus,
   loadUserAppData,
   saveClassDoc,
   deleteClassAndRelatedDocs,
@@ -46,6 +47,7 @@ import { DeleteAccountModal } from './components/DeleteAccountModal';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DeleteClassModal } from './components/DeleteClassModal';
 import { RestoreBackupModal } from './components/RestoreBackupModal';
+import { OnboardingGuide } from './components/OnboardingGuide';
 import { Footer } from './components/Footer';
 
 import { LoginView } from './views/LoginView';
@@ -75,6 +77,10 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isDataLoading, setIsDataLoading] = useState<boolean>(false);
+
+  // First-Time Setup / Onboarding Guide State
+  const [isOnboardingActive, setIsOnboardingActive] = useState<boolean>(false);
+  const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | 4>(1);
 
   // Navigation State
   const [currentTab, setCurrentTab] = useState<NavigationTab>('dashboard');
@@ -167,7 +173,7 @@ export default function App() {
 
         try {
           // Fetch or initialize this user's profile under users/{uid}
-          const { profile, plan } = await getOrCreateTeacherProfile(user.uid, {
+          const { profile, plan, onboardingCompleted } = await getOrCreateTeacherProfile(user.uid, {
             name: user.displayName || user.email?.split('@')[0] || 'Teacher',
             email: user.email || '',
           });
@@ -180,6 +186,31 @@ export default function App() {
           setStudents(data.students);
           setFees(data.fees);
           setAttendanceRecords(data.attendance);
+
+          // Check first-time setup / onboarding status
+          if (onboardingCompleted) {
+            setIsOnboardingActive(false);
+          } else {
+            // Determine step dynamically based on teacher's real data
+            if (data.classes.length === 0) {
+              setOnboardingStep(1);
+              setIsOnboardingActive(true);
+              setCurrentTab('classes');
+            } else if (data.students.length === 0) {
+              setOnboardingStep(2);
+              setIsOnboardingActive(true);
+              setCurrentTab('students');
+            } else if (data.attendance.length === 0) {
+              setOnboardingStep(3);
+              setIsOnboardingActive(true);
+              setCurrentTab('attendance');
+            } else {
+              // Attendance already exists, take to Step 4 on Dashboard
+              setOnboardingStep(4);
+              setIsOnboardingActive(true);
+              setCurrentTab('dashboard');
+            }
+          }
         } catch (error: any) {
           console.error('Error loading Firestore data for user:', error);
           addToast(
@@ -199,6 +230,8 @@ export default function App() {
         setFees([]);
         setAttendanceRecords([]);
         setCurrentPlan('free');
+        setIsOnboardingActive(false);
+        setOnboardingStep(1);
         setIsDataLoading(false);
         setIsAuthLoading(false);
       }
@@ -218,6 +251,8 @@ export default function App() {
       setFees([]);
       setAttendanceRecords([]);
       setCurrentPlan('free');
+      setIsOnboardingActive(false);
+      setOnboardingStep(1);
       setIsLogoutOpen(false);
       setCurrentTab('dashboard');
       addToast('Logged out successfully.', 'info');
@@ -241,6 +276,47 @@ export default function App() {
       addToast('Pro Plan activated for prototype testing.');
     } else {
       addToast('Switched to Free Plan (up to 2 classes).', 'info');
+    }
+  };
+
+  // Skip Onboarding Handler
+  const handleSkipOnboarding = async () => {
+    setIsOnboardingActive(false);
+    if (currentUser) {
+      try {
+        await saveTeacherOnboardingStatus(currentUser.uid, true);
+      } catch (err: any) {
+        console.error('Failed to save onboarding skip in Firestore:', err);
+      }
+    }
+    addToast('Setup skipped. You can explore ClassMate anytime.', 'info');
+  };
+
+  // Finish Onboarding Handler
+  const handleFinishOnboarding = async () => {
+    setIsOnboardingActive(false);
+    if (currentUser) {
+      try {
+        await saveTeacherOnboardingStatus(currentUser.uid, true);
+      } catch (err: any) {
+        console.error('Failed to save onboarding completion in Firestore:', err);
+      }
+    }
+    addToast("🎉 You're all set! ClassMate setup complete.", 'success');
+  };
+
+  // Onboarding Action Button Handler
+  const handleOnboardingAction = () => {
+    if (onboardingStep === 1) {
+      setCurrentTab('classes');
+      setIsCreateClassOpen(true);
+    } else if (onboardingStep === 2) {
+      setCurrentTab('students');
+      setIsAddStudentOpen(true);
+    } else if (onboardingStep === 3) {
+      setCurrentTab('attendance');
+    } else if (onboardingStep === 4) {
+      handleFinishOnboarding();
     }
   };
 
@@ -283,6 +359,12 @@ export default function App() {
     try {
       await saveStudentDoc(currentUser.uid, newStudent, newFeeRecord);
       addToast('Student added successfully.');
+
+      // STEP 2: Onboarding auto-advance to Step 3
+      if (isOnboardingActive && onboardingStep === 2) {
+        setOnboardingStep(3);
+        setCurrentTab('attendance');
+      }
     } catch (error: any) {
       console.error('Failed to save student to Firestore:', error);
       // Revert optimistic updates on failure
@@ -336,6 +418,12 @@ export default function App() {
     try {
       await saveClassDoc(currentUser.uid, newClass);
       addToast('Class created successfully.');
+
+      // STEP 1: Onboarding auto-advance to Step 2
+      if (isOnboardingActive && onboardingStep === 1) {
+        setOnboardingStep(2);
+        setCurrentTab('students');
+      }
     } catch (error: any) {
       console.error('Failed to save class to Firestore:', error);
       setClasses((prev) => prev.filter((c) => c.id !== newClass.id));
@@ -427,6 +515,12 @@ export default function App() {
     try {
       await saveAttendanceAndCounters(currentUser.uid, record, studentCountersToUpdate);
       addToast('Attendance saved successfully.');
+
+      // STEP 3: Onboarding auto-advance to Step 4
+      if (isOnboardingActive && onboardingStep === 3) {
+        setOnboardingStep(4);
+        setCurrentTab('dashboard');
+      }
     } catch (error: any) {
       console.error('Failed to save attendance in Firestore:', error);
       setAttendanceRecords(prevAttendance);
@@ -535,6 +629,8 @@ export default function App() {
       setFees([]);
       setAttendanceRecords([]);
       setCurrentPlan('free');
+      setIsOnboardingActive(false);
+      setOnboardingStep(1);
       setIsDeleteAccountOpen(false);
       setCurrentTab('dashboard');
       addToast('Account signed out and session reset.', 'info');
@@ -681,7 +777,7 @@ export default function App() {
     );
   }
 
-  // STEP 5: If not authenticated with Firebase, show LoginView
+  // If not authenticated with Firebase, show LoginView
   if (!currentUser) {
     return (
       <div className={isDarkMode ? 'dark' : ''}>
@@ -821,6 +917,21 @@ export default function App() {
         {/* Viewport Content */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto flex flex-col justify-between">
           <div>
+            {/* First-Time Teacher Setup / Onboarding Guide */}
+            {isOnboardingActive && (
+              <OnboardingGuide
+                currentStep={onboardingStep}
+                onSkip={handleSkipOnboarding}
+                onFinish={handleFinishOnboarding}
+                onAction={handleOnboardingAction}
+                currentTab={currentTab}
+                onNavigate={(tab) => {
+                  setCurrentTab(tab);
+                  if (tab !== 'classes') setSelectedClassIdForDetail(null);
+                }}
+              />
+            )}
+
             {currentTab === 'dashboard' && (
               <DashboardView
                 teacher={teacher}

@@ -40,9 +40,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
     return students.filter((student) => {
       const matchesSearch =
         student.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        student.parentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        student.phone.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        student.parentPhone.toLowerCase().includes(searchTerm.toLowerCase());
+        (student.studentId && student.studentId.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (student.parentName && student.parentName.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (student.phone && student.phone.toLowerCase().includes(searchTerm.toLowerCase())) ||
+        (student.parentPhone && student.parentPhone.toLowerCase().includes(searchTerm.toLowerCase()));
 
       const matchesClass = selectedClassId === 'all' || student.classId === selectedClassId;
 
@@ -181,12 +182,21 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                                 .join('')}
                             </div>
                             <div>
-                              <span className="block font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                                {student.name}
-                              </span>
-                              <span className="text-[11px] text-slate-400 font-normal">
-                                {student.phone}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="block font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                                  {student.name}
+                                </span>
+                                {student.studentId && (
+                                  <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                    ID: {student.studentId}
+                                  </span>
+                                )}
+                              </div>
+                              {student.phone ? (
+                                <span className="text-[11px] text-slate-400 font-normal">
+                                  {student.phone}
+                                </span>
+                              ) : null}
                             </div>
                           </div>
                         </td>
@@ -203,13 +213,20 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
 
                         {/* Parent Details */}
                         <td className="py-3.5 px-4 text-slate-600 dark:text-slate-300">
-                          <span className="font-medium text-xs block">
-                            Parent: {student.parentName}
-                          </span>
-                          <span className="text-[11px] text-slate-400 font-normal flex items-center gap-1">
-                            <Phone className="w-3 h-3 text-slate-400" />
-                            {student.parentPhone}
-                          </span>
+                          {student.parentName ? (
+                            <span className="font-medium text-xs block">
+                              Parent: {student.parentName}
+                            </span>
+                          ) : null}
+                          {student.parentPhone ? (
+                            <span className="text-[11px] text-slate-400 font-normal flex items-center gap-1">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {student.parentPhone}
+                            </span>
+                          ) : null}
+                          {!student.parentName && !student.parentPhone && (
+                            <span className="text-[11px] text-slate-400 italic">No parent info</span>
+                          )}
                         </td>
 
                         {/* Monthly Fee */}
@@ -272,11 +289,19 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
                           .join('')}
                       </div>
                       <div>
-                        <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
-                          {student.name}
-                        </h4>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
+                            {student.name}
+                          </h4>
+                          {student.studentId && (
+                            <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                              ID: {student.studentId}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {tuitionClass?.name}
+                          {tuitionClass?.name || 'Class'}
+                          {student.phone ? ` • ${student.phone}` : ''}
                         </p>
                       </div>
                     </div>
