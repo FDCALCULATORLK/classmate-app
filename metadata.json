@@ -1,0 +1,6 @@
+{
+  "name": "ClassMate",
+  "description": "Simple class management for private tuition teachers. Manage students, classes, attendance, and monthly fees with ease.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
