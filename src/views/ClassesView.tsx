@@ -209,11 +209,19 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                           {student.name.split(' ').map((n) => n[0]).join('')}
                         </div>
                         <div>
-                          <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
-                            {student.name}
-                          </h4>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <h4 className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
+                              {student.name}
+                            </h4>
+                            {student.studentId && (
+                              <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                ID: {student.studentId}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-400">
-                            Parent: {student.parentName} ({student.parentPhone})
+                            {student.parentName ? `Parent: ${student.parentName}` : ''}
+                            {student.parentPhone ? ` (${student.parentPhone})` : ''}
                           </p>
                         </div>
                       </div>

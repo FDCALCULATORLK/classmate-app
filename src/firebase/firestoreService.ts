@@ -21,6 +21,7 @@ import {
 export interface UserDocumentData extends TeacherProfile {
   plan?: SubscriptionPlan;
   createdAt?: string;
+  onboardingCompleted?: boolean;
 }
 
 // Helper to remove undefined keys before writing to Firestore
@@ -40,7 +41,7 @@ function sanitizeObject<T extends Record<string, any>>(obj: T): T {
 export async function getOrCreateTeacherProfile(
   uid: string,
   fallbackProfile?: Partial<TeacherProfile>
-): Promise<{ profile: TeacherProfile; plan: SubscriptionPlan }> {
+): Promise<{ profile: TeacherProfile; plan: SubscriptionPlan; onboardingCompleted: boolean }> {
   const userDocRef = doc(db, 'users', uid);
   const snap = await getDoc(userDocRef);
 
@@ -52,9 +53,10 @@ export async function getOrCreateTeacherProfile(
       phone: data.phone || fallbackProfile?.phone || '',
       subject: data.subject || fallbackProfile?.subject || '',
       centerName: data.centerName || fallbackProfile?.centerName || '',
+      onboardingCompleted: data.onboardingCompleted ?? false,
     };
     const plan: SubscriptionPlan = data.plan === 'pro' ? 'pro' : 'free';
-    return { profile, plan };
+    return { profile, plan, onboardingCompleted: data.onboardingCompleted ?? false };
   }
 
   // Create initial profile document for new user
@@ -64,16 +66,18 @@ export async function getOrCreateTeacherProfile(
     phone: fallbackProfile?.phone || '',
     subject: fallbackProfile?.subject || '',
     centerName: fallbackProfile?.centerName || '',
+    onboardingCompleted: false,
   };
 
   const initialData: UserDocumentData = {
     ...initialProfile,
     plan: 'free',
     createdAt: new Date().toISOString(),
+    onboardingCompleted: false,
   };
 
   await setDoc(userDocRef, sanitizeObject(initialData));
-  return { profile: initialProfile, plan: 'free' };
+  return { profile: initialProfile, plan: 'free', onboardingCompleted: false };
 }
 
 /**
@@ -85,6 +89,17 @@ export async function saveTeacherProfile(
 ): Promise<void> {
   const userDocRef = doc(db, 'users', uid);
   await setDoc(userDocRef, sanitizeObject(profile), { merge: true });
+}
+
+/**
+ * Save onboarding completion status in users/{uid}
+ */
+export async function saveTeacherOnboardingStatus(
+  uid: string,
+  completed: boolean
+): Promise<void> {
+  const userDocRef = doc(db, 'users', uid);
+  await setDoc(userDocRef, { onboardingCompleted: completed }, { merge: true });
 }
 
 /**

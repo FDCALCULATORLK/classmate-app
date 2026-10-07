@@ -30,6 +30,7 @@ export interface UserFeedback {
 
 export interface Student {
   id: string;
+  studentId?: string;
   name: string;
   phone: string;
   parentName: string;
@@ -78,6 +79,7 @@ export interface TeacherProfile {
   phone: string;
   subject: string;
   centerName: string;
+  onboardingCompleted?: boolean;
 }
 
 export interface ToastNotification {

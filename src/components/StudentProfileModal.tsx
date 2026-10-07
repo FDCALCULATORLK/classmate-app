@@ -49,10 +49,15 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                 .join('')}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-sm">
                   {student.name}
                 </h3>
+                {student.studentId && (
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200">
+                    ID: {student.studentId}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Enrolled in {tuitionClass?.name || 'Class'}
@@ -79,12 +84,20 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               Student Details
             </div>
+            {student.studentId && (
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500 dark:text-slate-400">Student ID:</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
+                  {student.studentId}
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Phone className="w-3.5 h-3.5" /> Student Phone:
               </span>
               <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums">
-                {student.phone}
+                {student.phone || 'Not provided'}
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -112,7 +125,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                 <User className="w-3.5 h-3.5" /> Parent Name:
               </span>
               <span className="font-medium text-slate-800 dark:text-slate-200">
-                {student.parentName}
+                {student.parentName || 'Not provided'}
               </span>
             </div>
             <div className="flex items-center justify-between">
@@ -120,7 +133,7 @@ export const StudentProfileModal: React.FC<StudentProfileModalProps> = ({
                 <Phone className="w-3.5 h-3.5" /> Parent Phone:
               </span>
               <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums">
-                {student.parentPhone}
+                {student.parentPhone || 'Not provided'}
               </span>
             </div>
             <div className="flex items-center justify-between">
