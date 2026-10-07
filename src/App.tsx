@@ -4,6 +4,22 @@
  */
 
 import { useState, useEffect } from 'react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth } from './firebase/config';
+import {
+  getOrCreateTeacherProfile,
+  saveTeacherProfile,
+  saveTeacherPlan,
+  loadUserAppData,
+  saveClassDoc,
+  deleteClassAndRelatedDocs,
+  saveStudentDoc,
+  saveAttendanceAndCounters,
+  saveFeeDoc,
+  saveFeedbackDoc,
+  restoreCompleteUserData,
+} from './firebase/firestoreService';
+
 import {
   Student,
   TuitionClass,
@@ -15,13 +31,6 @@ import {
   SubscriptionPlan,
   UserFeedback,
 } from './types';
-import {
-  INITIAL_TEACHER,
-  INITIAL_CLASSES,
-  INITIAL_STUDENTS,
-  INITIAL_FEES,
-  INITIAL_ATTENDANCE,
-} from './data/mockData';
 
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
@@ -51,11 +60,21 @@ import { PrivacyView } from './views/PrivacyView';
 import { TermsView } from './views/TermsView';
 import { ContactView } from './views/ContactView';
 
+import { BookOpen, Loader2 } from 'lucide-react';
+
+const EMPTY_TEACHER: TeacherProfile = {
+  name: '',
+  email: '',
+  phone: '',
+  subject: '',
+  centerName: '',
+};
+
 export default function App() {
-  // Authentication prototype state (starts at login or demo)
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    return localStorage.getItem('classmate_logged_in') === 'true';
-  });
+  // Firebase Authentication State
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [isDataLoading, setIsDataLoading] = useState<boolean>(false);
 
   // Navigation State
   const [currentTab, setCurrentTab] = useState<NavigationTab>('dashboard');
@@ -63,15 +82,12 @@ export default function App() {
   const [attendanceTargetClassId, setAttendanceTargetClassId] = useState<string | undefined>(undefined);
 
   // Subscription Plan State (Free by default, max 2 classes)
-  const [currentPlan, setCurrentPlan] = useState<SubscriptionPlan>(() => {
-    const saved = localStorage.getItem('classmate_subscription_plan');
-    return saved === 'pro' ? 'pro' : 'free';
-  });
+  const [currentPlan, setCurrentPlan] = useState<SubscriptionPlan>('free');
 
   // Mobile drawer state
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
 
-  // Theme State
+  // Theme State (Safe UI preference kept in localStorage)
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     const savedTheme = localStorage.getItem('classmate_theme');
     if (savedTheme) return savedTheme === 'dark';
@@ -89,62 +105,13 @@ export default function App() {
     }
   }, [isDarkMode]);
 
-  // Core Data States
-  const [teacher, setTeacher] = useState<TeacherProfile>(() => {
-    const saved = localStorage.getItem('classmate_teacher');
-    return saved ? JSON.parse(saved) : INITIAL_TEACHER;
-  });
-
-  const [classes, setClasses] = useState<TuitionClass[]>(() => {
-    const saved = localStorage.getItem('classmate_classes');
-    return saved ? JSON.parse(saved) : INITIAL_CLASSES;
-  });
-
-  const [students, setStudents] = useState<Student[]>(() => {
-    const saved = localStorage.getItem('classmate_students');
-    return saved ? JSON.parse(saved) : INITIAL_STUDENTS;
-  });
-
-  const [fees, setFees] = useState<FeePayment[]>(() => {
-    const saved = localStorage.getItem('classmate_fees');
-    return saved ? JSON.parse(saved) : INITIAL_FEES;
-  });
-
-  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>(() => {
-    const saved = localStorage.getItem('classmate_attendance');
-    return saved ? JSON.parse(saved) : INITIAL_ATTENDANCE;
-  });
-
-  // Feedback State
-  const [, setFeedbacks] = useState<UserFeedback[]>(() => {
-    const saved = localStorage.getItem('classmate_feedbacks');
-    return saved ? JSON.parse(saved) : [];
-  });
-
-  // Persist core state changes to localStorage
-  useEffect(() => {
-    localStorage.setItem('classmate_teacher', JSON.stringify(teacher));
-  }, [teacher]);
-
-  useEffect(() => {
-    localStorage.setItem('classmate_classes', JSON.stringify(classes));
-  }, [classes]);
-
-  useEffect(() => {
-    localStorage.setItem('classmate_students', JSON.stringify(students));
-  }, [students]);
-
-  useEffect(() => {
-    localStorage.setItem('classmate_fees', JSON.stringify(fees));
-  }, [fees]);
-
-  useEffect(() => {
-    localStorage.setItem('classmate_attendance', JSON.stringify(attendanceRecords));
-  }, [attendanceRecords]);
-
-  useEffect(() => {
-    localStorage.setItem('classmate_subscription_plan', currentPlan);
-  }, [currentPlan]);
+  // Core Multi-User Data States (Stored per-user in Firestore)
+  const [teacher, setTeacher] = useState<TeacherProfile>(EMPTY_TEACHER);
+  const [classes, setClasses] = useState<TuitionClass[]>([]);
+  const [students, setStudents] = useState<Student[]>([]);
+  const [fees, setFees] = useState<FeePayment[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
+  const [, setFeedbacks] = useState<UserFeedback[]>([]);
 
   // Modal States
   const [isAddStudentOpen, setIsAddStudentOpen] = useState(false);
@@ -191,24 +158,85 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   };
 
-  // Login & Logout Handlers
-  const handleLogin = () => {
-    setIsLoggedIn(true);
-    localStorage.setItem('classmate_logged_in', 'true');
-    addToast('Welcome back, Kasun Perera!');
-  };
+  // Listen to Firebase Auth state changes
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (user) {
+        setCurrentUser(user);
+        setIsDataLoading(true);
 
-  const handleLogout = () => {
-    setIsLoggedIn(false);
-    localStorage.setItem('classmate_logged_in', 'false');
-    setIsLogoutOpen(false);
-    setCurrentTab('dashboard');
-    addToast('Logged out successfully.', 'info');
+        try {
+          // Fetch or initialize this user's profile under users/{uid}
+          const { profile, plan } = await getOrCreateTeacherProfile(user.uid, {
+            name: user.displayName || user.email?.split('@')[0] || 'Teacher',
+            email: user.email || '',
+          });
+          setTeacher(profile);
+          setCurrentPlan(plan);
+
+          // Load this teacher's isolated subcollections
+          const data = await loadUserAppData(user.uid);
+          setClasses(data.classes);
+          setStudents(data.students);
+          setFees(data.fees);
+          setAttendanceRecords(data.attendance);
+        } catch (error: any) {
+          console.error('Error loading Firestore data for user:', error);
+          addToast(
+            'Unable to sync data with cloud database: ' + (error?.message || 'Permission denied'),
+            'error'
+          );
+        } finally {
+          setIsDataLoading(false);
+          setIsAuthLoading(false);
+        }
+      } else {
+        // User is not authenticated: reset all user data to empty state
+        setCurrentUser(null);
+        setTeacher(EMPTY_TEACHER);
+        setClasses([]);
+        setStudents([]);
+        setFees([]);
+        setAttendanceRecords([]);
+        setCurrentPlan('free');
+        setIsDataLoading(false);
+        setIsAuthLoading(false);
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // Logout Handler: signs out from Firebase Auth and clears memory
+  const handleLogout = async () => {
+    try {
+      await signOut(auth);
+      setCurrentUser(null);
+      setTeacher(EMPTY_TEACHER);
+      setClasses([]);
+      setStudents([]);
+      setFees([]);
+      setAttendanceRecords([]);
+      setCurrentPlan('free');
+      setIsLogoutOpen(false);
+      setCurrentTab('dashboard');
+      addToast('Logged out successfully.', 'info');
+    } catch (error: any) {
+      console.error('Firebase sign-out error:', error);
+      addToast('Error signing out. Please try again.', 'error');
+    }
   };
 
   // Subscription Plan Change Handler
-  const handleSetPlan = (plan: SubscriptionPlan) => {
+  const handleSetPlan = async (plan: SubscriptionPlan) => {
     setCurrentPlan(plan);
+    if (currentUser) {
+      try {
+        await saveTeacherPlan(currentUser.uid, plan);
+      } catch (err: any) {
+        console.error('Failed to update subscription plan in Firestore:', err);
+      }
+    }
     if (plan === 'pro') {
       addToast('Pro Plan activated for prototype testing.');
     } else {
@@ -217,9 +245,14 @@ export default function App() {
   };
 
   // Add Student Handler
-  const handleAddStudent = (
+  const handleAddStudent = async (
     newStudentData: Omit<Student, 'id' | 'avatarColor' | 'attendancePresent' | 'attendanceAbsent' | 'joinedDate'>
   ) => {
+    if (!currentUser) {
+      addToast('Please login to add a student.', 'error');
+      return;
+    }
+
     const newId = `stu-${Date.now()}`;
     const colors = ['bg-blue-600', 'bg-emerald-600', 'bg-purple-600', 'bg-amber-600', 'bg-rose-600', 'bg-teal-600'];
     const randomColor = colors[Math.floor(Math.random() * colors.length)];
@@ -233,9 +266,7 @@ export default function App() {
       joinedDate: new Date().toISOString().split('T')[0],
     };
 
-    setStudents((prev) => [newStudent, ...prev]);
-
-    // Auto-generate initial fee record for October 2026
+    // Auto-generate initial fee record for current month
     const newFeeRecord: FeePayment = {
       id: `fee-${Date.now()}`,
       studentId: newId,
@@ -244,24 +275,52 @@ export default function App() {
       amount: newStudentData.monthlyFee,
       status: 'unpaid',
     };
+
+    // Optimistic UI updates
+    setStudents((prev) => [newStudent, ...prev]);
     setFees((prev) => [newFeeRecord, ...prev]);
 
-    addToast('Student added successfully.');
+    try {
+      await saveStudentDoc(currentUser.uid, newStudent, newFeeRecord);
+      addToast('Student added successfully.');
+    } catch (error: any) {
+      console.error('Failed to save student to Firestore:', error);
+      // Revert optimistic updates on failure
+      setStudents((prev) => prev.filter((s) => s.id !== newId));
+      setFees((prev) => prev.filter((f) => f.id !== newFeeRecord.id));
+      addToast('Failed to save student to database. Please check connection.', 'error');
+    }
   };
 
   // Update Student Handler
-  const handleUpdateStudent = (updatedStudent: Student) => {
+  const handleUpdateStudent = async (updatedStudent: Student) => {
+    if (!currentUser) return;
+    const prevStudents = [...students];
+
     setStudents((prev) =>
       prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
     );
     if (selectedStudentForProfile?.id === updatedStudent.id) {
       setSelectedStudentForProfile(updatedStudent);
     }
-    addToast('Student updated successfully.');
+
+    try {
+      await saveStudentDoc(currentUser.uid, updatedStudent);
+      addToast('Student updated successfully.');
+    } catch (error: any) {
+      console.error('Failed to update student in Firestore:', error);
+      setStudents(prevStudents);
+      addToast('Failed to update student in database.', 'error');
+    }
   };
 
   // Create Class Handler with Free Plan Limit Check
-  const handleCreateClass = (newClassData: Omit<TuitionClass, 'id'>) => {
+  const handleCreateClass = async (newClassData: Omit<TuitionClass, 'id'>) => {
+    if (!currentUser) {
+      addToast('Please login to create a class.', 'error');
+      return;
+    }
+
     if (currentPlan === 'free' && classes.length >= 2) {
       setIsUpgradeModalOpen(true);
       return;
@@ -271,121 +330,218 @@ export default function App() {
       ...newClassData,
       id: `cls-${Date.now()}`,
     };
+
     setClasses((prev) => [...prev, newClass]);
-    addToast('Class created successfully.');
+
+    try {
+      await saveClassDoc(currentUser.uid, newClass);
+      addToast('Class created successfully.');
+    } catch (error: any) {
+      console.error('Failed to save class to Firestore:', error);
+      setClasses((prev) => prev.filter((c) => c.id !== newClass.id));
+      addToast('Failed to save class to database.', 'error');
+    }
   };
 
   // Delete Class Confirmed Handler
-  const handleConfirmDeleteClass = (classId: string) => {
-    // Remove the class
+  const handleConfirmDeleteClass = async (classId: string) => {
+    if (!currentUser) return;
+
+    const prevClasses = [...classes];
+    const prevStudents = [...students];
+    const prevAttendance = [...attendanceRecords];
+    const prevFees = [...fees];
+
+    // IDs of related records to delete from Firestore
+    const studentIdsToDelete = students.filter((s) => s.classId === classId).map((s) => s.id);
+    const feeIdsToDelete = fees.filter((f) => f.classId === classId).map((f) => f.id);
+    const attendanceIdsToDelete = attendanceRecords.filter((a) => a.classId === classId).map((a) => a.id);
+
+    // Optimistically update UI
     setClasses((prev) => prev.filter((c) => c.id !== classId));
-
-    // Remove only students belonging to this class; other classes' students remain 100% safe
     setStudents((prev) => prev.filter((s) => s.classId !== classId));
-
-    // Remove only attendance and fee records belonging to this class
     setAttendanceRecords((prev) => prev.filter((a) => a.classId !== classId));
     setFees((prev) => prev.filter((f) => f.classId !== classId));
 
-    // If detail view was open on this class, navigate back to classes list
     if (selectedClassIdForDetail === classId) {
       setSelectedClassIdForDetail(null);
     }
-
     setClassToDelete(null);
-    addToast('Class deleted successfully.');
+
+    try {
+      await deleteClassAndRelatedDocs(
+        currentUser.uid,
+        classId,
+        studentIdsToDelete,
+        feeIdsToDelete,
+        attendanceIdsToDelete
+      );
+      addToast('Class deleted successfully.');
+    } catch (error: any) {
+      console.error('Failed to delete class and children in Firestore:', error);
+      // Revert state on failure
+      setClasses(prevClasses);
+      setStudents(prevStudents);
+      setAttendanceRecords(prevAttendance);
+      setFees(prevFees);
+      addToast('Failed to delete class from database.', 'error');
+    }
   };
 
   // Attendance Save Handler
-  const handleSaveAttendance = (record: AttendanceRecord) => {
+  const handleSaveAttendance = async (record: AttendanceRecord) => {
+    if (!currentUser) return;
+
+    const prevAttendance = [...attendanceRecords];
+    const prevStudents = [...students];
+
+    // Update attendance state
     setAttendanceRecords((prev) => {
       const filtered = prev.filter((r) => !(r.classId === record.classId && r.date === record.date));
       return [...filtered, record];
     });
 
-    setStudents((prev) =>
-      prev.map((student) => {
-        if (record.records[student.id]) {
-          const status = record.records[student.id];
-          return {
-            ...student,
-            attendancePresent: status === 'present' ? student.attendancePresent + 1 : student.attendancePresent,
-            attendanceAbsent: status === 'absent' ? student.attendanceAbsent + 1 : student.attendanceAbsent,
-          };
-        }
-        return student;
-      })
-    );
+    const studentCountersToUpdate: { id: string; attendancePresent: number; attendanceAbsent: number }[] = [];
 
-    addToast('Attendance saved successfully.');
+    // Update student counters
+    const nextStudents = students.map((student) => {
+      if (record.records[student.id]) {
+        const status = record.records[student.id];
+        const updated = {
+          ...student,
+          attendancePresent: status === 'present' ? student.attendancePresent + 1 : student.attendancePresent,
+          attendanceAbsent: status === 'absent' ? student.attendanceAbsent + 1 : student.attendanceAbsent,
+        };
+        studentCountersToUpdate.push({
+          id: updated.id,
+          attendancePresent: updated.attendancePresent,
+          attendanceAbsent: updated.attendanceAbsent,
+        });
+        return updated;
+      }
+      return student;
+    });
+
+    setStudents(nextStudents);
+
+    try {
+      await saveAttendanceAndCounters(currentUser.uid, record, studentCountersToUpdate);
+      addToast('Attendance saved successfully.');
+    } catch (error: any) {
+      console.error('Failed to save attendance in Firestore:', error);
+      setAttendanceRecords(prevAttendance);
+      setStudents(prevStudents);
+      addToast('Failed to save attendance to database.', 'error');
+    }
   };
 
   // Fee Collection Handlers
-  const handleMarkFeeAsPaid = (feeId: string) => {
-    setFees((prev) =>
-      prev.map((f) => {
-        if (f.id === feeId) {
-          const receiptNumber = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
-          return {
-            ...f,
-            status: 'paid',
-            paidDate: new Date().toISOString().split('T')[0],
-            receiptNumber,
-          };
-        }
-        return f;
-      })
-    );
-    addToast('Payment marked as received.');
+  const handleMarkFeeAsPaid = async (feeId: string) => {
+    if (!currentUser) return;
+    const targetFee = fees.find((f) => f.id === feeId);
+    if (!targetFee) return;
+
+    const receiptNumber = `REC-${Math.floor(1000 + Math.random() * 9000)}`;
+    const updatedFee: FeePayment = {
+      ...targetFee,
+      status: 'paid',
+      paidDate: new Date().toISOString().split('T')[0],
+      receiptNumber,
+    };
+
+    setFees((prev) => prev.map((f) => (f.id === feeId ? updatedFee : f)));
+
+    try {
+      await saveFeeDoc(currentUser.uid, updatedFee);
+      addToast('Payment marked as received.');
+    } catch (error: any) {
+      console.error('Failed to update fee in Firestore:', error);
+      setFees((prev) => prev.map((f) => (f.id === feeId ? targetFee : f)));
+      addToast('Failed to update payment status in database.', 'error');
+    }
   };
 
-  const handleMarkFeeAsUnpaid = (feeId: string) => {
-    setFees((prev) =>
-      prev.map((f) => {
-        if (f.id === feeId) {
-          return {
-            ...f,
-            status: 'unpaid',
-            paidDate: undefined,
-            receiptNumber: undefined,
-          };
-        }
-        return f;
-      })
-    );
-    addToast('Payment marked as unpaid.', 'info');
+  const handleMarkFeeAsUnpaid = async (feeId: string) => {
+    if (!currentUser) return;
+    const targetFee = fees.find((f) => f.id === feeId);
+    if (!targetFee) return;
+
+    const updatedFee: FeePayment = {
+      ...targetFee,
+      status: 'unpaid',
+      paidDate: undefined,
+      receiptNumber: undefined,
+    };
+
+    setFees((prev) => prev.map((f) => (f.id === feeId ? updatedFee : f)));
+
+    try {
+      await saveFeeDoc(currentUser.uid, updatedFee);
+      addToast('Payment marked as unpaid.', 'info');
+    } catch (error: any) {
+      console.error('Failed to update fee in Firestore:', error);
+      setFees((prev) => prev.map((f) => (f.id === feeId ? targetFee : f)));
+      addToast('Failed to update payment status in database.', 'error');
+    }
   };
 
   // Teacher Profile Update Handler
-  const handleUpdateTeacher = (updatedProfile: TeacherProfile) => {
+  const handleUpdateTeacher = async (updatedProfile: TeacherProfile) => {
+    if (!currentUser) return;
+    const prevTeacher = { ...teacher };
     setTeacher(updatedProfile);
-    addToast('Settings saved successfully.');
+
+    try {
+      await saveTeacherProfile(currentUser.uid, updatedProfile);
+      addToast('Settings saved successfully.');
+    } catch (error: any) {
+      console.error('Failed to update teacher profile in Firestore:', error);
+      setTeacher(prevTeacher);
+      addToast('Failed to save settings to database.', 'error');
+    }
   };
 
   // Feedback Submission Handler
-  const handleSendFeedback = (feedbackData: Omit<UserFeedback, 'id' | 'createdAt'>) => {
+  const handleSendFeedback = async (feedbackData: Omit<UserFeedback, 'id' | 'createdAt'>) => {
     const newFeedback: UserFeedback = {
       ...feedbackData,
       id: `fb-${Date.now()}`,
       createdAt: new Date().toISOString(),
     };
 
-    setFeedbacks((prev) => {
-      const updated = [newFeedback, ...prev];
-      localStorage.setItem('classmate_feedbacks', JSON.stringify(updated));
-      return updated;
-    });
+    setFeedbacks((prev) => [newFeedback, ...prev]);
+
+    if (currentUser) {
+      try {
+        await saveFeedbackDoc(currentUser.uid, newFeedback);
+      } catch (err: any) {
+        console.warn('Could not save feedback to Firestore:', err);
+      }
+    }
 
     addToast('Thank you for your feedback!');
   };
 
-  // Delete Account Handler (Simulated Prototype Action)
-  const handleDeleteAccount = () => {
-    setIsLoggedIn(false);
-    localStorage.removeItem('classmate_logged_in');
-    setIsDeleteAccountOpen(false);
-    setCurrentTab('dashboard');
-    addToast('Account deletion simulated. Session reset.', 'info');
+  // Delete Account Handler
+  const handleDeleteAccount = async () => {
+    try {
+      if (currentUser) {
+        await signOut(auth);
+      }
+      setCurrentUser(null);
+      setTeacher(EMPTY_TEACHER);
+      setClasses([]);
+      setStudents([]);
+      setFees([]);
+      setAttendanceRecords([]);
+      setCurrentPlan('free');
+      setIsDeleteAccountOpen(false);
+      setCurrentTab('dashboard');
+      addToast('Account signed out and session reset.', 'info');
+    } catch (error: any) {
+      console.error('Error during account reset:', error);
+      addToast('Error signing out.', 'error');
+    }
   };
 
   // Data Backup / Export Handler
@@ -449,17 +605,35 @@ export default function App() {
   };
 
   // Data Restore Confirmed Handler
-  const handleConfirmRestore = () => {
-    if (pendingRestoreData) {
-      if (pendingRestoreData.teacher) setTeacher(pendingRestoreData.teacher);
-      if (Array.isArray(pendingRestoreData.classes)) setClasses(pendingRestoreData.classes);
-      if (Array.isArray(pendingRestoreData.students)) setStudents(pendingRestoreData.students);
-      if (Array.isArray(pendingRestoreData.attendance)) setAttendanceRecords(pendingRestoreData.attendance);
-      if (Array.isArray(pendingRestoreData.fees)) setFees(pendingRestoreData.fees);
+  const handleConfirmRestore = async () => {
+    if (!pendingRestoreData || !currentUser) return;
 
+    const newTeacher = pendingRestoreData.teacher || teacher;
+    const newClasses = Array.isArray(pendingRestoreData.classes) ? pendingRestoreData.classes : classes;
+    const newStudents = Array.isArray(pendingRestoreData.students) ? pendingRestoreData.students : students;
+    const newAttendance = Array.isArray(pendingRestoreData.attendance) ? pendingRestoreData.attendance : attendanceRecords;
+    const newFees = Array.isArray(pendingRestoreData.fees) ? pendingRestoreData.fees : fees;
+
+    setTeacher(newTeacher);
+    setClasses(newClasses);
+    setStudents(newStudents);
+    setAttendanceRecords(newAttendance);
+    setFees(newFees);
+
+    try {
+      await restoreCompleteUserData(currentUser.uid, {
+        teacher: pendingRestoreData.teacher,
+        classes: pendingRestoreData.classes,
+        students: pendingRestoreData.students,
+        attendance: pendingRestoreData.attendance,
+        fees: pendingRestoreData.fees,
+      });
       setPendingRestoreData(null);
       setPendingRestoreFileName('');
-      addToast('Backup restored successfully.');
+      addToast('Backup restored and synced to database.');
+    } catch (error: any) {
+      console.error('Failed to sync restored backup to Firestore:', error);
+      addToast('Failed to sync restored backup to database.', 'error');
     }
   };
 
@@ -484,11 +658,38 @@ export default function App() {
       attendanceRecords.filter((a) => a.classId === classToDelete.id).length
     : 0;
 
-  // If not logged in, show prototype login screen
-  if (!isLoggedIn) {
+  // STEP 18: Loading states while checking auth or loading user data
+  if (isAuthLoading || (currentUser && isDataLoading)) {
+    return (
+      <div className={`min-h-screen flex flex-col items-center justify-center p-4 bg-slate-50 dark:bg-slate-950 ${isDarkMode ? 'dark' : ''}`}>
+        <div className="flex flex-col items-center max-w-sm text-center">
+          <div className="w-12 h-12 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 flex items-center justify-center shadow-md mb-4 animate-pulse">
+            <BookOpen className="w-6 h-6" />
+          </div>
+          <div className="flex items-center gap-2 mb-2">
+            <Loader2 className="w-5 h-5 animate-spin text-slate-800 dark:text-slate-200" />
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Loading your ClassMate data...
+            </h2>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Connecting to your private classroom records.
+          </p>
+        </div>
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </div>
+    );
+  }
+
+  // STEP 5: If not authenticated with Firebase, show LoginView
+  if (!currentUser) {
     return (
       <div className={isDarkMode ? 'dark' : ''}>
-        <LoginView onLoginSuccess={handleLogin} />
+        <LoginView
+          onLoginSuccess={() => {
+            // onAuthStateChanged will handle user state automatically
+          }}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>
     );

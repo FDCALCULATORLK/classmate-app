@@ -4,13 +4,16 @@ import {
   ArrowRight,
   ArrowLeft,
   CheckCircle2,
+  Loader2,
 } from 'lucide-react';
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  updateProfile,
 } from 'firebase/auth';
-import { auth } from '../firebase/config';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db } from '../firebase/config';
 
 interface LoginViewProps {
   onLoginSuccess: () => void;
@@ -28,83 +31,118 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
 
   const [isResetSent, setIsResetSent] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-const handleLoginSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
 
-  setStatusMessage(null);
+    setStatusMessage(null);
+    setIsSubmitting(true);
 
-  try {
-    await signInWithEmailAndPassword(auth, email, password);
-    onLoginSuccess();
-  } catch (error: any) {
-    console.error('Firebase login error:', error);
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+      onLoginSuccess();
+    } catch (error: any) {
+      console.error('Firebase login error:', error);
 
-    if (
-      error.code === 'auth/invalid-credential' ||
-      error.code === 'auth/user-not-found' ||
-      error.code === 'auth/wrong-password'
-    ) {
-      setStatusMessage('Invalid email or password. Please try again.');
-    } else if (error.code === 'auth/invalid-email') {
-      setStatusMessage('Please enter a valid email address.');
-    } else if (error.code === 'auth/too-many-requests') {
-      setStatusMessage(
-        'Too many login attempts. Please wait a few minutes and try again.'
-      );
-    } else {
-      setStatusMessage('Unable to log in. Please try again.');
+      if (
+        error.code === 'auth/invalid-credential' ||
+        error.code === 'auth/user-not-found' ||
+        error.code === 'auth/wrong-password'
+      ) {
+        setStatusMessage('Invalid email or password. Please try again.');
+      } else if (error.code === 'auth/invalid-email') {
+        setStatusMessage('Please enter a valid email address.');
+      } else if (error.code === 'auth/too-many-requests') {
+        setStatusMessage(
+          'Too many login attempts. Please wait a few minutes and try again.'
+        );
+      } else {
+        setStatusMessage('Unable to log in. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
-  }
-};
+  };
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
+    e.preventDefault();
 
-  try {
-    await createUserWithEmailAndPassword(auth, email, password);
-    onLoginSuccess();
-  } catch (error: any) {
-    if (error.code === 'auth/email-already-in-use') {
-      setStatusMessage('This email is already registered.');
-    } else if (error.code === 'auth/weak-password') {
-      setStatusMessage('Password should be at least 6 characters.');
-    } else if (error.code === 'auth/invalid-email') {
-      setStatusMessage('Please enter a valid email address.');
-    } else {
-      setStatusMessage('Could not create the account. Please try again.');
+    setStatusMessage(null);
+    setIsSubmitting(true);
+
+    try {
+      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+      const user = userCredential.user;
+
+      const trimmedName = name.trim() || 'Teacher';
+      const trimmedSubject = subject.trim() || '';
+
+      try {
+        await updateProfile(user, { displayName: trimmedName });
+      } catch (profileErr) {
+        console.warn('Could not update display name:', profileErr);
+      }
+
+      // STEP 7: Initialize user profile in Firestore under users/{uid}
+      await setDoc(doc(db, 'users', user.uid), {
+        name: trimmedName,
+        email: email.trim(),
+        subject: trimmedSubject,
+        phone: '',
+        centerName: '',
+        createdAt: new Date().toISOString(),
+        plan: 'free',
+      });
+
+      onLoginSuccess();
+    } catch (error: any) {
+      console.error('Firebase registration error:', error);
+      if (error.code === 'auth/email-already-in-use') {
+        setStatusMessage('This email is already registered.');
+      } else if (error.code === 'auth/weak-password') {
+        setStatusMessage('Password should be at least 6 characters.');
+      } else if (error.code === 'auth/invalid-email') {
+        setStatusMessage('Please enter a valid email address.');
+      } else {
+        setStatusMessage('Could not create the account. Please try again.');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
-  }
-};
+  };
 
   const handleForgotSubmit = async (e: React.FormEvent) => {
-  e.preventDefault();
+    e.preventDefault();
 
-  setStatusMessage(null);
-  setIsResetSent(false);
+    setStatusMessage(null);
+    setIsResetSent(false);
+    setIsSubmitting(true);
 
-  try {
-    await sendPasswordResetEmail(auth, email);
+    try {
+      await sendPasswordResetEmail(auth, email);
 
-    setStatusMessage(
-      'Password reset email sent. Please check your inbox and spam folder.'
-    );
-
-    setIsResetSent(true);
-  } catch (error: any) {
-    console.error('Firebase password reset error:', error);
-
-    if (error.code === 'auth/invalid-email') {
-      setStatusMessage('Please enter a valid email address.');
-    } else if (error.code === 'auth/user-not-found') {
-      setStatusMessage('No account was found with this email address.');
-    } else {
       setStatusMessage(
-        'We could not send the reset email. Please try again.'
+        'Password reset email sent. Please check your inbox and spam folder.'
       );
+
+      setIsResetSent(true);
+    } catch (error: any) {
+      console.error('Firebase password reset error:', error);
+
+      if (error.code === 'auth/invalid-email') {
+        setStatusMessage('Please enter a valid email address.');
+      } else if (error.code === 'auth/user-not-found') {
+        setStatusMessage('No account was found with this email address.');
+      } else {
+        setStatusMessage(
+          'We could not send the reset email. Please try again.'
+        );
+      }
+    } finally {
+      setIsSubmitting(false);
     }
-  }
-};
+  };
 
   const switchToLogin = () => {
     setAuthMode('login');
@@ -189,10 +227,20 @@ const handleLoginSubmit = async (e: React.FormEvent) => {
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <span>Login</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Logging in...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Login</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -280,10 +328,20 @@ const handleLoginSubmit = async (e: React.FormEvent) => {
               <div className="pt-2">
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  disabled={isSubmitting}
+                  className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  <span>Create Account</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {isSubmitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Creating Account...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Create Account</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
                 </button>
               </div>
             </form>
@@ -334,10 +392,20 @@ const handleLoginSubmit = async (e: React.FormEvent) => {
                 {!isResetSent ? (
                   <button
                     type="submit"
-                    className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                    disabled={isSubmitting}
+                    className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <span>Send Reset Link</span>
-                    <ArrowRight className="w-4 h-4" />
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Sending Link...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Send Reset Link</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
                   </button>
                 ) : (
                   <button

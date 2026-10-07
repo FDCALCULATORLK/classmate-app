@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { TeacherProfile, SubscriptionPlan, NavigationTab } from '../types';
 import {
   Sun,
@@ -61,6 +61,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [phone, setPhone] = useState(teacher.phone);
   const [subject, setSubject] = useState(teacher.subject);
   const [centerName, setCenterName] = useState(teacher.centerName);
+
+  useEffect(() => {
+    setName(teacher.name);
+    setEmail(teacher.email);
+    setPhone(teacher.phone);
+    setSubject(teacher.subject);
+    setCenterName(teacher.centerName);
+  }, [teacher]);
 
   const handleSubmitProfile = (e: React.FormEvent) => {
     e.preventDefault();

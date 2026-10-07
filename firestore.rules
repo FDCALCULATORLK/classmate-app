@@ -1,0 +1,41 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Each teacher can only read, write, update, and delete documents under their own user UID
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      // Teacher's classes
+      match /classes/{classId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Teacher's students
+      match /students/{studentId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Teacher's fee payments
+      match /fees/{feeId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Teacher's attendance records
+      match /attendance/{attendanceId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      // Teacher's feedbacks
+      match /feedback/{feedbackId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+
+    // Disallow all other access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
