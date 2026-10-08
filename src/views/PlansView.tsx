@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Sparkles, AlertCircle, ArrowLeft, ShieldCheck } from 'lucide-react';
+import { Check, Sparkles, AlertCircle, ArrowLeft, ShieldCheck, Loader2 } from 'lucide-react';
 import { SubscriptionPlan } from '../types';
 
 interface PlansViewProps {
@@ -10,6 +10,29 @@ interface PlansViewProps {
   onShowNotice: (message: string) => void;
 }
 
+interface PayHerePaymentResponse {
+  merchant_id: string;
+  return_url: string;
+  cancel_url: string;
+  notify_url: string;
+  order_id: string;
+  items: string;
+  currency: string;
+  amount: string | number;
+  recurrence: string;
+  duration: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  address: string;
+  city: string;
+  country: string;
+  hash: string;
+  payment_url: string;
+  [key: string]: unknown;
+}
+
 export const PlansView: React.FC<PlansViewProps> = ({
   currentPlan,
   classesCount,
@@ -17,16 +40,89 @@ export const PlansView: React.FC<PlansViewProps> = ({
   onBackToDashboard,
   onShowNotice,
 }) => {
-  const [showPaymentNotice, setShowPaymentNotice] = useState(false);
+  const [isLoadingPayment, setIsLoadingPayment] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleUpgradeClick = () => {
-    setShowPaymentNotice(true);
-    onShowNotice('Online payments are not connected yet. Subscription payments will be available when billing is enabled.');
+  const handleUpgradeClick = async () => {
+    if (isLoadingPayment) return;
+    setIsLoadingPayment(true);
+    setErrorMessage(null);
+
+    try {
+      const response = await fetch('https://classmate-payments.fuysan7.workers.dev/create-payment');
+
+      if (!response.ok) {
+        throw new Error(`Payment server error (${response.status})`);
+      }
+
+      const data: PayHerePaymentResponse = await response.json();
+
+      if (!data || !data.payment_url) {
+        throw new Error('Invalid payment configuration received.');
+      }
+
+      // Create a temporary HTML form in the browser using the returned values
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = data.payment_url;
+      form.style.display = 'none';
+
+      const fields: (keyof Omit<PayHerePaymentResponse, 'payment_url'>)[] = [
+        'merchant_id',
+        'return_url',
+        'cancel_url',
+        'notify_url',
+        'order_id',
+        'items',
+        'currency',
+        'amount',
+        'recurrence',
+        'duration',
+        'first_name',
+        'last_name',
+        'email',
+        'phone',
+        'address',
+        'city',
+        'country',
+        'hash',
+      ];
+
+      fields.forEach((field) => {
+        if (data[field] !== undefined && data[field] !== null) {
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = String(field);
+          input.value = String(data[field]);
+          form.appendChild(input);
+        }
+      });
+
+      // Append any additional fields returned by the endpoint
+      Object.entries(data).forEach(([key, value]) => {
+        if (key !== 'payment_url' && !(fields as readonly string[]).includes(key) && value !== undefined && value !== null) {
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = key;
+          input.value = String(value);
+          form.appendChild(input);
+        }
+      });
+
+      document.body.appendChild(form);
+      form.submit();
+    } catch (err: unknown) {
+      console.error('Error initiating PayHere payment:', err);
+      const errMsg = err instanceof Error ? err.message : 'Unable to connect to PayHere. Please try again.';
+      setErrorMessage(errMsg);
+      onShowNotice(`Payment failed: ${errMsg}`);
+      setIsLoadingPayment(false);
+    }
   };
 
   const handleToggleDemoPlan = (plan: SubscriptionPlan) => {
     onSetPlan(plan);
-    setShowPaymentNotice(false);
+    setErrorMessage(null);
   };
 
   return (
@@ -66,16 +162,16 @@ export const PlansView: React.FC<PlansViewProps> = ({
         </div>
       </div>
 
-      {/* Notice Banner if Upgrade clicked */}
-      {showPaymentNotice && (
+      {/* Notice Banner if Error occurred */}
+      {errorMessage && (
         <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 flex items-start gap-3 transition-all animate-in fade-in">
           <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="space-y-1 text-xs sm:text-sm">
             <p className="font-semibold text-amber-900 dark:text-amber-200">
-              Online payments are not connected yet.
+              Payment Request Failed
             </p>
             <p className="text-amber-800 dark:text-amber-300 text-xs">
-              Subscription payments will be available when billing is enabled. To test the application's Pro features right now, use the demo switch below.
+              {errorMessage}. Please try again later or contact support.
             </p>
           </div>
         </div>
@@ -194,10 +290,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
 
             <div className="mt-6 mb-6">
               <span className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                Rs. 1,500
-              </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">
-                /month
+                Rs. 1,500/month
               </span>
             </div>
 
@@ -243,9 +336,17 @@ export const PlansView: React.FC<PlansViewProps> = ({
               <button
                 type="button"
                 onClick={handleUpgradeClick}
-                className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer shadow-xs text-center"
+                disabled={isLoadingPayment}
+                className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer shadow-xs text-center flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-wait"
               >
-                Upgrade to Pro
+                {isLoadingPayment ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Opening PayHere...</span>
+                  </>
+                ) : (
+                  <span>Upgrade to Pro</span>
+                )}
               </button>
             )}
 
