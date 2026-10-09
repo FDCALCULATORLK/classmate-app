@@ -6,6 +6,7 @@ export type NavigationTab =
   | 'fees' 
   | 'settings'
   | 'plans'
+  | 'admin'
   | 'privacy'
   | 'terms'
   | 'contact';
@@ -13,6 +14,21 @@ export type NavigationTab =
 export type PaymentStatus = 'paid' | 'unpaid';
 
 export type SubscriptionPlan = 'free' | 'pro';
+
+export type SubscriptionStatus = 'active' | 'expired' | 'inactive';
+
+export interface SubscriptionDetails {
+  plan: SubscriptionPlan; // Effective plan taking expiry into account ('free' if expired or never activated)
+  rawPlan: SubscriptionPlan; // Stored plan in Firestore ('free' or 'pro')
+  status: SubscriptionStatus;
+  expiresAt: string | null; // ISO 8601 string
+  activatedAt?: string | null;
+  daysRemaining: number;
+  isExpired: boolean;
+  lastPaymentAmount?: number;
+  lastPaymentVerifiedAt?: string;
+  lastRenewedBy?: string;
+}
 
 export interface SubscriptionInfo {
   plan: SubscriptionPlan;
@@ -80,6 +96,24 @@ export interface TeacherProfile {
   subject: string;
   centerName: string;
   onboardingCompleted?: boolean;
+}
+
+export interface AdminTeacherRecord extends TeacherProfile {
+  uid: string;
+  plan: SubscriptionPlan;
+  effectivePlan: SubscriptionPlan;
+  subscriptionStatus: SubscriptionStatus;
+  subscriptionExpiresAt?: string | null;
+  subscriptionActivatedAt?: string | null;
+  subscriptionDays?: number;
+  lastPaymentAmount?: number;
+  lastPaymentVerifiedAt?: string;
+  lastRenewedBy?: string;
+  createdAt?: string;
+  classesCount?: number;
+  studentsCount?: number;
+  isExpired: boolean;
+  daysRemaining: number;
 }
 
 export interface ToastNotification {

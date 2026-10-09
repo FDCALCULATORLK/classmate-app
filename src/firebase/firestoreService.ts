@@ -4,8 +4,9 @@ import {
   getDoc,
   getDocs,
   setDoc,
-  deleteDoc,
   writeBatch,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './config';
 import {
@@ -15,11 +16,22 @@ import {
   FeePayment,
   AttendanceRecord,
   SubscriptionPlan,
+  SubscriptionStatus,
+  SubscriptionDetails,
+  AdminTeacherRecord,
   UserFeedback,
 } from '../types';
 
 export interface UserDocumentData extends TeacherProfile {
   plan?: SubscriptionPlan;
+  subscriptionStatus?: SubscriptionStatus;
+  subscriptionExpiresAt?: string | null;
+  subscriptionActivatedAt?: string | null;
+  subscriptionDays?: number;
+  lastPaymentAmount?: number;
+  lastPaymentVerifiedAt?: string;
+  lastRenewedBy?: string;
+  role?: 'teacher' | 'admin';
   createdAt?: string;
   onboardingCompleted?: boolean;
 }
@@ -36,12 +48,75 @@ function sanitizeObject<T extends Record<string, any>>(obj: T): T {
 }
 
 /**
+ * Computes the real, time-authoritative subscription details from document data.
+ * If a Pro subscription's expiry timestamp has passed, access automatically falls back to 'free'.
+ */
+export function computeSubscriptionDetails(data: Partial<UserDocumentData>): SubscriptionDetails {
+  const rawPlan: SubscriptionPlan = data.plan === 'pro' ? 'pro' : 'free';
+  const expiresAt = data.subscriptionExpiresAt || null;
+
+  if (rawPlan !== 'pro' || !expiresAt) {
+    return {
+      plan: 'free',
+      rawPlan,
+      status: 'inactive',
+      expiresAt: null,
+      activatedAt: data.subscriptionActivatedAt || null,
+      daysRemaining: 0,
+      isExpired: false,
+      lastPaymentAmount: data.lastPaymentAmount,
+      lastPaymentVerifiedAt: data.lastPaymentVerifiedAt,
+      lastRenewedBy: data.lastRenewedBy,
+    };
+  }
+
+  const expiryTimestamp = new Date(expiresAt).getTime();
+  const now = Date.now();
+
+  // If expiry date is invalid or has already passed
+  if (isNaN(expiryTimestamp) || expiryTimestamp <= now) {
+    return {
+      plan: 'free', // Expired: Pro features immediately revoked
+      rawPlan: 'pro',
+      status: 'expired',
+      expiresAt,
+      activatedAt: data.subscriptionActivatedAt || null,
+      daysRemaining: 0,
+      isExpired: true,
+      lastPaymentAmount: data.lastPaymentAmount,
+      lastPaymentVerifiedAt: data.lastPaymentVerifiedAt,
+      lastRenewedBy: data.lastRenewedBy,
+    };
+  }
+
+  // Active Pro subscription
+  const daysRemaining = Math.max(1, Math.ceil((expiryTimestamp - now) / (1000 * 60 * 60 * 24)));
+  return {
+    plan: 'pro',
+    rawPlan: 'pro',
+    status: 'active',
+    expiresAt,
+    activatedAt: data.subscriptionActivatedAt || null,
+    daysRemaining,
+    isExpired: false,
+    lastPaymentAmount: data.lastPaymentAmount,
+    lastPaymentVerifiedAt: data.lastPaymentVerifiedAt,
+    lastRenewedBy: data.lastRenewedBy,
+  };
+}
+
+/**
  * Fetch or initialize teacher profile document at users/{uid}
  */
 export async function getOrCreateTeacherProfile(
   uid: string,
   fallbackProfile?: Partial<TeacherProfile>
-): Promise<{ profile: TeacherProfile; plan: SubscriptionPlan; onboardingCompleted: boolean }> {
+): Promise<{
+  profile: TeacherProfile;
+  plan: SubscriptionPlan;
+  subscriptionDetails: SubscriptionDetails;
+  onboardingCompleted: boolean;
+}> {
   const userDocRef = doc(db, 'users', uid);
   const snap = await getDoc(userDocRef);
 
@@ -55,11 +130,16 @@ export async function getOrCreateTeacherProfile(
       centerName: data.centerName || fallbackProfile?.centerName || '',
       onboardingCompleted: data.onboardingCompleted ?? false,
     };
-    const plan: SubscriptionPlan = data.plan === 'pro' ? 'pro' : 'free';
-    return { profile, plan, onboardingCompleted: data.onboardingCompleted ?? false };
+    const subscriptionDetails = computeSubscriptionDetails(data);
+    return {
+      profile,
+      plan: subscriptionDetails.plan,
+      subscriptionDetails,
+      onboardingCompleted: data.onboardingCompleted ?? false,
+    };
   }
 
-  // Create initial profile document for new user
+  // Create initial profile document for new teacher on Free plan
   const initialProfile: TeacherProfile = {
     name: fallbackProfile?.name || 'Teacher',
     email: fallbackProfile?.email || '',
@@ -72,23 +152,74 @@ export async function getOrCreateTeacherProfile(
   const initialData: UserDocumentData = {
     ...initialProfile,
     plan: 'free',
+    subscriptionStatus: 'inactive',
+    subscriptionExpiresAt: null,
+    role: 'teacher',
     createdAt: new Date().toISOString(),
     onboardingCompleted: false,
   };
 
   await setDoc(userDocRef, sanitizeObject(initialData));
-  return { profile: initialProfile, plan: 'free', onboardingCompleted: false };
+
+  const subscriptionDetails: SubscriptionDetails = {
+    plan: 'free',
+    rawPlan: 'free',
+    status: 'inactive',
+    expiresAt: null,
+    daysRemaining: 0,
+    isExpired: false,
+  };
+
+  return {
+    profile: initialProfile,
+    plan: 'free',
+    subscriptionDetails,
+    onboardingCompleted: false,
+  };
 }
 
 /**
- * Save updated teacher profile
+ * Subscribes to real-time changes of the user profile document (e.g. when Admin activates Pro)
+ */
+export function subscribeToUserProfile(
+  uid: string,
+  onUpdate: (data: { profile: TeacherProfile; subscriptionDetails: SubscriptionDetails }) => void
+): Unsubscribe {
+  const userDocRef = doc(db, 'users', uid);
+  return onSnapshot(userDocRef, (snap) => {
+    if (snap.exists()) {
+      const data = snap.data() as UserDocumentData;
+      const profile: TeacherProfile = {
+        name: data.name || 'Teacher',
+        email: data.email || '',
+        phone: data.phone || '',
+        subject: data.subject || '',
+        centerName: data.centerName || '',
+        onboardingCompleted: data.onboardingCompleted ?? false,
+      };
+      const subscriptionDetails = computeSubscriptionDetails(data);
+      onUpdate({ profile, subscriptionDetails });
+    }
+  });
+}
+
+/**
+ * Save updated teacher profile (only profile details, no subscription tampering)
  */
 export async function saveTeacherProfile(
   uid: string,
   profile: TeacherProfile
 ): Promise<void> {
   const userDocRef = doc(db, 'users', uid);
-  await setDoc(userDocRef, sanitizeObject(profile), { merge: true });
+  // Ensure subscription/role fields are NOT overwritten here
+  const safeProfileUpdate = {
+    name: profile.name,
+    email: profile.email,
+    phone: profile.phone,
+    subject: profile.subject,
+    centerName: profile.centerName,
+  };
+  await setDoc(userDocRef, sanitizeObject(safeProfileUpdate), { merge: true });
 }
 
 /**
@@ -100,17 +231,6 @@ export async function saveTeacherOnboardingStatus(
 ): Promise<void> {
   const userDocRef = doc(db, 'users', uid);
   await setDoc(userDocRef, { onboardingCompleted: completed }, { merge: true });
-}
-
-/**
- * Save subscription plan preference
- */
-export async function saveTeacherPlan(
-  uid: string,
-  plan: SubscriptionPlan
-): Promise<void> {
-  const userDocRef = doc(db, 'users', uid);
-  await setDoc(userDocRef, { plan }, { merge: true });
 }
 
 /**
@@ -313,4 +433,123 @@ export async function restoreCompleteUserData(
   }
 
   await batch.commit();
+}
+
+// ============================================================================
+// ADMINISTRATOR EXCLUSIVE FIRESTORE SERVICES
+// ============================================================================
+
+/**
+ * Administrator query: Retrieves all registered teachers from /users.
+ * Enforced by Firestore Security Rules (only fuysan7@gmail.com has read access to /users collection).
+ */
+export async function adminGetAllTeachers(): Promise<AdminTeacherRecord[]> {
+  const usersCollectionRef = collection(db, 'users');
+  const snap = await getDocs(usersCollectionRef);
+
+  const teacherRecords: AdminTeacherRecord[] = [];
+
+  for (const docSnap of snap.docs) {
+    const data = docSnap.data() as UserDocumentData;
+    const sub = computeSubscriptionDetails(data);
+
+    teacherRecords.push({
+      uid: docSnap.id,
+      name: data.name || 'Unnamed Teacher',
+      email: data.email || 'No Email',
+      phone: data.phone || '',
+      subject: data.subject || '',
+      centerName: data.centerName || '',
+      onboardingCompleted: data.onboardingCompleted ?? false,
+      plan: data.plan === 'pro' ? 'pro' : 'free',
+      effectivePlan: sub.plan,
+      subscriptionStatus: sub.status,
+      subscriptionExpiresAt: sub.expiresAt,
+      subscriptionActivatedAt: sub.activatedAt,
+      subscriptionDays: data.subscriptionDays || 30,
+      lastPaymentAmount: data.lastPaymentAmount,
+      lastPaymentVerifiedAt: data.lastPaymentVerifiedAt,
+      lastRenewedBy: data.lastRenewedBy,
+      createdAt: data.createdAt,
+      isExpired: sub.isExpired,
+      daysRemaining: sub.daysRemaining,
+    });
+  }
+
+  // Sort by latest created or alphabetical
+  teacherRecords.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
+  return teacherRecords;
+}
+
+/**
+ * Administrator action: Activate or renew Pro subscription for 30 days.
+ * - If current subscription is active and not expired: extends existing expiry date by 30 days.
+ * - If subscription is expired or free: sets expiry date to 30 days from now.
+ * Enforced by Firestore Security Rules.
+ */
+export async function adminActivateOrRenewPro(
+  teacherUid: string,
+  options: {
+    durationDays?: number;
+    paymentAmountLkr?: number;
+    adminEmail: string;
+  }
+): Promise<{ newExpiresAt: string; daysAdded: number }> {
+  const durationDays = options.durationDays || 30;
+  const paymentAmount = options.paymentAmountLkr || 1500;
+  const userDocRef = doc(db, 'users', teacherUid);
+  const snap = await getDoc(userDocRef);
+
+  if (!snap.exists()) {
+    throw new Error(`Teacher document not found for UID: ${teacherUid}`);
+  }
+
+  const data = snap.data() as UserDocumentData;
+  const now = Date.now();
+  let baseTimestamp = now;
+
+  // If user already has an active Pro subscription in the future, extend it
+  if (data.plan === 'pro' && data.subscriptionExpiresAt) {
+    const currentExpiryTime = new Date(data.subscriptionExpiresAt).getTime();
+    if (!isNaN(currentExpiryTime) && currentExpiryTime > now) {
+      baseTimestamp = currentExpiryTime;
+    }
+  }
+
+  const addedMillis = durationDays * 24 * 60 * 60 * 1000;
+  const newExpiryDate = new Date(baseTimestamp + addedMillis);
+  const newExpiryISO = newExpiryDate.toISOString();
+
+  const updatePayload: Partial<UserDocumentData> = {
+    plan: 'pro',
+    subscriptionStatus: 'active',
+    subscriptionExpiresAt: newExpiryISO,
+    subscriptionActivatedAt: new Date().toISOString(),
+    subscriptionDays: durationDays,
+    lastPaymentAmount: paymentAmount,
+    lastPaymentVerifiedAt: new Date().toISOString(),
+    lastRenewedBy: options.adminEmail,
+  };
+
+  await setDoc(userDocRef, sanitizeObject(updatePayload), { merge: true });
+
+  return { newExpiresAt: newExpiryISO, daysAdded: durationDays };
+}
+
+/**
+ * Administrator action: Revert teacher to Free Plan (e.g. refund or administrative correction).
+ */
+export async function adminRevertToFree(
+  teacherUid: string,
+  adminEmail: string
+): Promise<void> {
+  const userDocRef = doc(db, 'users', teacherUid);
+  const updatePayload: Partial<UserDocumentData> = {
+    plan: 'free',
+    subscriptionStatus: 'inactive',
+    subscriptionExpiresAt: null,
+    lastRenewedBy: adminEmail,
+  };
+  await setDoc(userDocRef, sanitizeObject(updatePayload), { merge: true });
 }

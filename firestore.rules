@@ -2,34 +2,83 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    
-    // Each teacher can only read, write, update, and delete documents under their own user UID
-    match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
 
+    // Helper: Check if the authenticated user is the designated administrator
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'fuysan7@gmail.com';
+    }
+
+    // Helper: Check if the authenticated user is the owner of this data partition
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // Teacher profile documents under /users/{userId}
+    match /users/{userId} {
+      // 1. READ:
+      // - Teacher can read their own profile
+      // - Administrator can read all teacher profiles to inspect & manage subscriptions
+      allow read: if isOwner(userId) || isAdmin();
+
+      // 2. CREATE:
+      // - Administrator can create any user profile
+      // - A teacher can only create their own profile on Free plan without subscription grants or admin roles
+      allow create: if isAdmin() || (
+        isOwner(userId) &&
+        (!('plan' in request.resource.data) || request.resource.data.plan == 'free') &&
+        !('subscriptionExpiresAt' in request.resource.data) &&
+        (!('subscriptionStatus' in request.resource.data) || request.resource.data.subscriptionStatus == 'inactive') &&
+        (!('role' in request.resource.data) || request.resource.data.role == 'teacher')
+      );
+
+      // 3. UPDATE:
+      // - Administrator can update any field (including subscription status, plan, expiry, etc.)
+      // - A teacher can update their own personal info (name, phone, subject, centerName, onboardingCompleted),
+      //   BUT IS STRICTLY FORBIDDEN from modifying subscription status, expiry date, plan, payment records, or role.
+      allow update: if isAdmin() || (
+        isOwner(userId) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'plan',
+          'subscriptionExpiresAt',
+          'subscriptionStatus',
+          'subscriptionActivatedAt',
+          'subscriptionDays',
+          'lastPaymentAmount',
+          'lastPaymentVerifiedAt',
+          'lastRenewedBy',
+          'role'
+        ])
+      );
+
+      // 4. DELETE:
+      // - Owner can delete their own account/data
+      // - Administrator can also delete if requested
+      allow delete: if isOwner(userId) || isAdmin();
+
+      // Subcollections: strictly isolated per teacher, also accessible by Admin if needed
       // Teacher's classes
       match /classes/{classId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId) || isAdmin();
       }
 
       // Teacher's students
       match /students/{studentId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId) || isAdmin();
       }
 
       // Teacher's fee payments
       match /fees/{feeId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId) || isAdmin();
       }
 
       // Teacher's attendance records
       match /attendance/{attendanceId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId) || isAdmin();
       }
 
       // Teacher's feedbacks
       match /feedback/{feedbackId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId) || isAdmin();
       }
     }
 

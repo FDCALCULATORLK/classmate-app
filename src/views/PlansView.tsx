@@ -1,133 +1,73 @@
-import React, { useState } from 'react';
-import { Check, Sparkles, AlertCircle, ArrowLeft, ShieldCheck, Loader2 } from 'lucide-react';
-import { SubscriptionPlan } from '../types';
+import React from 'react';
+import {
+  Check,
+  Sparkles,
+  ArrowLeft,
+  MessageCircle,
+  Clock,
+  Shield,
+  Calendar,
+  AlertCircle,
+  HelpCircle,
+  ExternalLink,
+} from 'lucide-react';
+import { SubscriptionPlan, SubscriptionDetails } from '../types';
+import { ADMIN_CONFIG, getProAccessWhatsAppUrl } from '../config/subscriptionConfig';
 
 interface PlansViewProps {
   currentPlan: SubscriptionPlan;
   classesCount: number;
-  onSetPlan: (plan: SubscriptionPlan) => void;
+  subscriptionDetails?: SubscriptionDetails;
+  teacherEmail: string;
+  teacherName?: string;
   onBackToDashboard: () => void;
-  onShowNotice: (message: string) => void;
-}
-
-interface PayHerePaymentResponse {
-  merchant_id: string;
-  return_url: string;
-  cancel_url: string;
-  notify_url: string;
-  order_id: string;
-  items: string;
-  currency: string;
-  amount: string | number;
-  recurrence: string;
-  duration: string;
-  first_name: string;
-  last_name: string;
-  email: string;
-  phone: string;
-  address: string;
-  city: string;
-  country: string;
-  hash: string;
-  payment_url: string;
-  [key: string]: unknown;
+  onShowNotice: (message: string, type?: 'success' | 'error' | 'info') => void;
+  isAdmin?: boolean;
+  onNavigateToAdmin?: () => void;
 }
 
 export const PlansView: React.FC<PlansViewProps> = ({
   currentPlan,
   classesCount,
-  onSetPlan,
+  subscriptionDetails,
+  teacherEmail,
+  teacherName,
   onBackToDashboard,
   onShowNotice,
+  isAdmin,
+  onNavigateToAdmin,
 }) => {
-  const [isLoadingPayment, setIsLoadingPayment] = useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const isPro = currentPlan === 'pro';
+  const isExpired = subscriptionDetails?.isExpired ?? false;
+  const daysRemaining = subscriptionDetails?.daysRemaining ?? 0;
+  const expiresAt = subscriptionDetails?.expiresAt;
 
-  const handleUpgradeClick = async () => {
-    if (isLoadingPayment) return;
-    setIsLoadingPayment(true);
-    setErrorMessage(null);
+  const formattedExpiry = expiresAt
+    ? new Date(expiresAt).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : null;
 
-    try {
-      const response = await fetch('https://classmate-payments.fuysan7.workers.dev/create-payment');
+  const { url: whatsAppUrl, isConfigured: isWhatsAppConfigured } = getProAccessWhatsAppUrl(
+    teacherEmail,
+    teacherName
+  );
 
-      if (!response.ok) {
-        throw new Error(`Payment server error (${response.status})`);
-      }
-
-      const data: PayHerePaymentResponse = await response.json();
-
-      if (!data || !data.payment_url) {
-        throw new Error('Invalid payment configuration received.');
-      }
-
-      // Create a temporary HTML form in the browser using the returned values
-      const form = document.createElement('form');
-      form.method = 'POST';
-      form.action = data.payment_url;
-      form.style.display = 'none';
-
-      const fields: (keyof Omit<PayHerePaymentResponse, 'payment_url'>)[] = [
-        'merchant_id',
-        'return_url',
-        'cancel_url',
-        'notify_url',
-        'order_id',
-        'items',
-        'currency',
-        'amount',
-        'recurrence',
-        'duration',
-        'first_name',
-        'last_name',
-        'email',
-        'phone',
-        'address',
-        'city',
-        'country',
-        'hash',
-      ];
-
-      fields.forEach((field) => {
-        if (data[field] !== undefined && data[field] !== null) {
-          const input = document.createElement('input');
-          input.type = 'hidden';
-          input.name = String(field);
-          input.value = String(data[field]);
-          form.appendChild(input);
-        }
-      });
-
-      // Append any additional fields returned by the endpoint
-      Object.entries(data).forEach(([key, value]) => {
-        if (key !== 'payment_url' && !(fields as readonly string[]).includes(key) && value !== undefined && value !== null) {
-          const input = document.createElement('input');
-          input.type = 'hidden';
-          input.name = key;
-          input.value = String(value);
-          form.appendChild(input);
-        }
-      });
-
-      document.body.appendChild(form);
-      form.submit();
-    } catch (err: unknown) {
-      console.error('Error initiating PayHere payment:', err);
-      const errMsg = err instanceof Error ? err.message : 'Unable to connect to PayHere. Please try again.';
-      setErrorMessage(errMsg);
-      onShowNotice(`Payment failed: ${errMsg}`);
-      setIsLoadingPayment(false);
+  const handleGetProAccessClick = () => {
+    if (!isWhatsAppConfigured) {
+      onShowNotice(
+        'Admin Notice: Administrator WhatsApp number is not configured in src/config/subscriptionConfig.ts. Opening generic WhatsApp link.',
+        'info'
+      );
     }
-  };
-
-  const handleToggleDemoPlan = (plan: SubscriptionPlan) => {
-    onSetPlan(plan);
-    setErrorMessage(null);
+    window.open(whatsAppUrl, '_blank', 'noopener,noreferrer');
   };
 
   return (
     <div className="space-y-6 max-w-5xl">
-      {/* Back button */}
+      {/* Back button & Page Title */}
       <div>
         <button
           type="button"
@@ -162,24 +102,58 @@ export const PlansView: React.FC<PlansViewProps> = ({
         </div>
       </div>
 
-      {/* Notice Banner if Error occurred */}
-      {errorMessage && (
-        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 flex items-start gap-3 transition-all animate-in fade-in">
-          <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1 text-xs sm:text-sm">
-            <p className="font-semibold text-amber-900 dark:text-amber-200">
-              Payment Request Failed
+      {/* Subscription Expiry / Status Alert Banner */}
+      {isPro && (
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 flex items-start gap-3">
+          <Sparkles className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-sm space-y-0.5">
+            <p className="font-bold text-emerald-900 dark:text-emerald-200">
+              Pro Subscription Active
             </p>
-            <p className="text-amber-800 dark:text-amber-300 text-xs">
-              {errorMessage}. Please try again later or contact support.
+            <p className="text-emerald-800 dark:text-emerald-300 text-xs">
+              You currently have full unlimited class access. Your subscription will expire on{' '}
+              <strong>{formattedExpiry || '30 days from activation'}</strong> ({daysRemaining} day{daysRemaining === 1 ? '' : 's'} remaining).
             </p>
           </div>
         </div>
       )}
 
+      {isExpired && (
+        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-start gap-3">
+          <Clock className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-sm space-y-0.5">
+            <p className="font-bold text-amber-900 dark:text-amber-200">
+              Pro Subscription Expired on {formattedExpiry}
+            </p>
+            <p className="text-amber-800 dark:text-amber-300 text-xs">
+              Your account has reverted to the Free Plan (maximum 2 classes). To renew unlimited access for another 30 days, contact the administrator below.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Admin Quick Jump Link */}
+      {isAdmin && onNavigateToAdmin && (
+        <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <Shield className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            <span className="text-blue-900 dark:text-blue-200 font-semibold">
+              Administrator Shortcut: Open the Admin Portal to activate or renew subscriptions.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onNavigateToAdmin}
+            className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold cursor-pointer shrink-0"
+          >
+            Open Admin Portal
+          </button>
+        </div>
+      )}
+
       {/* Pricing Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
-        {/* FREE PLAN */}
+        {/* FREE PLAN CARD */}
         <div className={`p-6 rounded-2xl bg-white dark:bg-slate-900 border transition-all flex flex-col justify-between ${
           currentPlan === 'free'
             ? 'border-slate-900 dark:border-white ring-1 ring-slate-900/10 dark:ring-white/10 shadow-sm'
@@ -207,7 +181,7 @@ export const PlansView: React.FC<PlansViewProps> = ({
                 Rs. 0
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">
-                /month
+                /forever
               </span>
             </div>
 
@@ -243,29 +217,25 @@ export const PlansView: React.FC<PlansViewProps> = ({
                 disabled
                 className="w-full py-2.5 px-4 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-400 text-xs font-semibold cursor-not-allowed text-center"
               >
-                Current Plan
+                Current Active Plan
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => handleToggleDemoPlan('free')}
-                className="w-full py-2.5 px-4 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold transition-colors cursor-pointer text-center"
-              >
-                Switch to Free Plan (Demo)
-              </button>
+              <div className="text-center text-xs text-slate-500 py-2">
+                Included as base tier
+              </div>
             )}
           </div>
         </div>
 
-        {/* PRO PLAN */}
+        {/* PRO PLAN CARD */}
         <div className={`p-6 rounded-2xl bg-white dark:bg-slate-900 border transition-all flex flex-col justify-between relative overflow-hidden ${
           currentPlan === 'pro'
-            ? 'border-slate-900 dark:border-white ring-2 ring-slate-900/10 dark:ring-white/10 shadow-md'
+            ? 'border-emerald-600 dark:border-emerald-500 ring-2 ring-emerald-600/10 dark:ring-emerald-500/20 shadow-md'
             : 'border-slate-200 dark:border-slate-800'
         }`}>
           {/* Subtle Pro badge */}
           <div className="absolute top-0 right-0 bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[10px] font-bold px-3 py-1 rounded-bl-lg uppercase tracking-wider">
-            Recommended
+            Unlimited
           </div>
 
           <div>
@@ -278,20 +248,26 @@ export const PlansView: React.FC<PlansViewProps> = ({
                   <Sparkles className="w-4 h-4 text-amber-500" />
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  For growing tutors managing multiple batches.
+                  For growing teachers managing multiple batches.
                 </p>
               </div>
               {currentPlan === 'pro' && (
                 <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  Active Plan
+                  Active ({daysRemaining}d left)
                 </span>
               )}
             </div>
 
             <div className="mt-6 mb-6">
               <span className="text-3xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                Rs. 1,500/month
+                Rs. {ADMIN_CONFIG.PRO_PRICE_LKR.toLocaleString()}
               </span>
+              <span className="text-xs text-slate-500 dark:text-slate-400 ml-1">
+                / {ADMIN_CONFIG.PRO_DURATION_DAYS} days
+              </span>
+              <p className="text-[11px] text-slate-400 mt-1">
+                Manual payment · Verified by Administrator · No automatic renewal
+              </p>
             </div>
 
             {/* Feature List */}
@@ -302,68 +278,51 @@ export const PlansView: React.FC<PlansViewProps> = ({
               </li>
               <li className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Student management</span>
+                <span>Unlimited students per class</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Attendance tracking</span>
+                <span>Attendance tracking &amp; roll calls</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Fee tracking</span>
+                <span>Monthly student fee ledger</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Dashboard overview</span>
+                <span>Financial metrics &amp; dashboard overview</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>Future premium features</span>
+                <span>Priority support from administrator</span>
               </li>
             </ul>
           </div>
 
-          <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-2">
-            {currentPlan === 'pro' ? (
-              <button
-                type="button"
-                disabled
-                className="w-full py-2.5 px-4 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-not-allowed text-center"
-              >
-                Pro Plan Active
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleUpgradeClick}
-                disabled={isLoadingPayment}
-                className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 text-xs font-semibold transition-colors cursor-pointer shadow-xs text-center flex items-center justify-center gap-2 disabled:opacity-75 disabled:cursor-wait"
-              >
-                {isLoadingPayment ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Opening PayHere...</span>
-                  </>
-                ) : (
-                  <span>Upgrade to Pro</span>
-                )}
-              </button>
-            )}
+          <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            {/* WhatsApp "Get Pro Access" Action Button */}
+            <button
+              type="button"
+              onClick={handleGetProAccessClick}
+              className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition-all cursor-pointer shadow-md flex items-center justify-center gap-2"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>{isPro ? 'Renew Pro Access (WhatsApp)' : 'Get Pro Access'}</span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+            </button>
 
-            {/* Prototype Demo Switcher Button for test scenarios */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => handleToggleDemoPlan(currentPlan === 'free' ? 'pro' : 'free')}
-                className="w-full py-1.5 px-3 rounded-lg text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
-                <span>
-                  {currentPlan === 'free'
-                    ? 'Simulate Pro Plan (Test Scenarios 4 & 5)'
-                    : 'Revert to Free Plan (Test Scenarios 1–3)'}
-                </span>
-              </button>
+            {/* Process explanation */}
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
+              <p className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1">
+                <HelpCircle className="w-3.5 h-3.5 text-slate-500" />
+                <span>How Pro activation works:</span>
+              </p>
+              <ol className="list-decimal list-inside space-y-0.5 text-slate-500 dark:text-slate-400 pl-1">
+                <li>Click <strong>Get Pro Access</strong> to open WhatsApp.</li>
+                <li>Message the administrator with your email (<strong>{teacherEmail}</strong>).</li>
+                <li>Transfer LKR {ADMIN_CONFIG.PRO_PRICE_LKR.toLocaleString()} manually.</li>
+                <li>The administrator confirms your payment and activates Pro for 30 days.</li>
+              </ol>
             </div>
           </div>
         </div>

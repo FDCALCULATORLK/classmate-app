@@ -1,12 +1,15 @@
 import React from 'react';
 import { Modal } from './Modal';
-import { Sparkles, ArrowRight } from 'lucide-react';
+import { Sparkles, ArrowRight, MessageCircle, ExternalLink } from 'lucide-react';
+import { ADMIN_CONFIG, getProAccessWhatsAppUrl } from '../config/subscriptionConfig';
 
 interface UpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
   onViewPlans: () => void;
   classesCount: number;
+  teacherEmail?: string;
+  teacherName?: string;
 }
 
 export const UpgradeModal: React.FC<UpgradeModalProps> = ({
@@ -14,7 +17,15 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   onClose,
   onViewPlans,
   classesCount,
+  teacherEmail,
+  teacherName,
 }) => {
+  const { url: whatsAppUrl } = getProAccessWhatsAppUrl(teacherEmail || '', teacherName);
+
+  const handleOpenWhatsApp = () => {
+    window.open(whatsAppUrl, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <Modal
       isOpen={isOpen}
@@ -35,7 +46,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
                 Current Plan: <span className="uppercase font-bold">Free</span>
               </p>
               <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                Classes: {classesCount} / 2 used
+                Classes: {classesCount} / {ADMIN_CONFIG.FREE_CLASS_LIMIT} used
               </p>
             </div>
           </div>
@@ -47,32 +58,43 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
         {/* Informative text */}
         <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 space-y-2 leading-relaxed">
           <p>
-            Upgrade to Pro to create more classes and manage unlimited tuition batches.
+            Upgrade to Pro for <strong className="text-slate-900 dark:text-slate-100">LKR {ADMIN_CONFIG.PRO_PRICE_LKR.toLocaleString()} for {ADMIN_CONFIG.PRO_DURATION_DAYS} days</strong> to create unlimited classes and tuition batches.
           </p>
           <p className="text-xs text-slate-500 dark:text-slate-500">
-            With Pro, you can organize as many student groups and subject schedules as your teaching practice requires.
+            Payment is manual and activated directly by the administrator upon verification.
           </p>
         </div>
 
         {/* Buttons */}
-        <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-4 border-t border-slate-100 dark:border-slate-800">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 text-xs font-medium rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            className="px-3.5 py-2 text-xs font-medium rounded-lg text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer text-center"
           >
             Maybe Later
           </button>
+
           <button
             type="button"
             onClick={() => {
               onClose();
               onViewPlans();
             }}
-            className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-slate-100 transition-colors cursor-pointer shadow-xs"
+            className="flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
           >
             <span>View Plans</span>
             <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenWhatsApp}
+            className="flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors cursor-pointer shadow-xs"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            <span>Get Pro Access</span>
+            <ExternalLink className="w-3 h-3 opacity-80" />
           </button>
         </div>
       </div>

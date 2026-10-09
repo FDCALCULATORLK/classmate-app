@@ -8,9 +8,12 @@ import {
   Settings,
   LogOut,
   X,
-  BookOpen
+  BookOpen,
+  Shield,
+  CreditCard,
 } from 'lucide-react';
-import { NavigationTab, TeacherProfile, SubscriptionPlan } from '../types';
+import { NavigationTab, TeacherProfile, SubscriptionPlan, SubscriptionDetails } from '../types';
+import { ADMIN_CONFIG } from '../config/subscriptionConfig';
 
 interface SidebarProps {
   currentTab: NavigationTab;
@@ -20,7 +23,9 @@ interface SidebarProps {
   onCloseMobile: () => void;
   teacher: TeacherProfile;
   currentPlan: SubscriptionPlan;
+  subscriptionDetails?: SubscriptionDetails;
   classesCount: number;
+  currentUserEmail?: string | null;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -31,20 +36,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseMobile,
   teacher,
   currentPlan,
+  subscriptionDetails,
   classesCount,
+  currentUserEmail,
 }) => {
+  const isAdmin =
+    currentUserEmail === ADMIN_CONFIG.ADMIN_EMAIL || teacher.email === ADMIN_CONFIG.ADMIN_EMAIL;
+
   const navItems: { id: NavigationTab; label: string; icon: React.ReactNode }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: 'students', label: 'Students', icon: <Users className="w-4 h-4" /> },
     { id: 'classes', label: 'Classes', icon: <GraduationCap className="w-4 h-4" /> },
     { id: 'attendance', label: 'Attendance', icon: <CalendarCheck className="w-4 h-4" /> },
     { id: 'fees', label: 'Fees', icon: <CircleDollarSign className="w-4 h-4" /> },
+    { id: 'plans', label: 'Subscription', icon: <CreditCard className="w-4 h-4" /> },
   ];
+
+  if (isAdmin) {
+    navItems.push({
+      id: 'admin',
+      label: 'Admin Portal',
+      icon: <Shield className="w-4 h-4 text-amber-500" />,
+    });
+  }
 
   const handleItemClick = (tab: NavigationTab) => {
     onNavigate(tab);
     onCloseMobile();
   };
+
+  const isPro = currentPlan === 'pro';
+  const daysRemaining = subscriptionDetails?.daysRemaining ?? 0;
 
   return (
     <>
@@ -94,20 +116,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <nav className="p-3 space-y-1" aria-label="Main navigation">
             {navItems.map((item) => {
               const isActive = currentTab === item.id;
+              const isSpecialAdminItem = item.id === 'admin';
+
               return (
                 <button
                   key={item.id}
                   onClick={() => handleItemClick(item.id)}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
                     isActive
-                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                      ? isSpecialAdminItem
+                        ? 'bg-amber-500 text-white font-semibold shadow-xs'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold shadow-xs'
+                      : isSpecialAdminItem
+                      ? 'text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 font-semibold'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}
                 >
-                  <span className={isActive ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}>
-                    {item.icon}
-                  </span>
-                  <span>{item.label}</span>
+                  <div className="flex items-center gap-3">
+                    <span className={isActive ? (isSpecialAdminItem ? 'text-white' : 'text-slate-900 dark:text-white') : ''}>
+                      {item.icon}
+                    </span>
+                    <span>{item.label}</span>
+                  </div>
+                  {isSpecialAdminItem && !isActive && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300">
+                      SECURE
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -120,62 +155,78 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="mx-3 mb-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between text-xs mb-1">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
-                Plan: <span className="uppercase text-slate-900 dark:text-white font-bold">{currentPlan}</span>
+                Plan:{' '}
+                <span className={`uppercase font-bold ${isPro ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
+                  {currentPlan}
+                </span>
+                {isPro && (
+                  <span className="text-[10px] text-emerald-600 dark:text-emerald-400 ml-1 font-semibold">
+                    ({daysRemaining}d)
+                  </span>
+                )}
               </span>
               <button
                 type="button"
                 onClick={() => handleItemClick('plans')}
                 className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
               >
-                {currentPlan === 'free' ? 'Upgrade' : 'Manage'}
+                {currentPlan === 'free' ? 'Upgrade' : 'Details'}
               </button>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              Classes: {classesCount} / {currentPlan === 'free' ? '2' : '∞'} used
+              Classes: {classesCount} / {currentPlan === 'free' ? `${ADMIN_CONFIG.FREE_CLASS_LIMIT}` : '∞'} used
             </p>
           </div>
 
           <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-1">
-          <button
-            onClick={() => handleItemClick('settings')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-              currentTab === 'settings'
-                ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <Settings className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-            <span>Settings</span>
-          </button>
+            <button
+              onClick={() => handleItemClick('settings')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                currentTab === 'settings'
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-semibold'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+              }`}
+            >
+              <Settings className="w-4 h-4 text-slate-500 dark:text-slate-400" />
+              <span>Settings</span>
+            </button>
 
-          <button
-            onClick={onOpenLogout}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
-          >
-            <LogOut className="w-4 h-4" />
-            <span>Logout</span>
-          </button>
+            <button
+              onClick={onOpenLogout}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Logout</span>
+            </button>
 
-          {/* Teacher Profile Footer Snippet */}
-          <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/70 px-2 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-semibold text-xs shrink-0">
-              {teacher.name
-                .split(' ')
-                .map((n) => n[0])
-                .join('')}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-semibold text-slate-900 dark:text-slate-200 truncate leading-tight">
-                {teacher.name}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {teacher.email}
-              </p>
+            {/* Teacher Profile Footer Snippet */}
+            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800/70 px-2 flex items-center gap-3">
+              <div className="w-8 h-8 rounded-full bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-semibold text-xs shrink-0">
+                {(teacher.name || 'T')
+                  .split(' ')
+                  .map((n) => n[0])
+                  .join('')
+                  .slice(0, 2)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-200 truncate leading-tight">
+                    {teacher.name || 'Teacher'}
+                  </p>
+                  {isAdmin && (
+                    <span className="text-[9px] font-bold px-1 rounded bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-400 uppercase">
+                      Admin
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {teacher.email}
+                </p>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </aside>
+      </aside>
     </>
   );
 };
